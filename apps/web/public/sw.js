@@ -88,3 +88,83 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 });
+
+// --- Web Push -----------------------------------------------------------
+// Backend payloads are { title, body, url, tag, icon } JSON. We render a
+// notification, and on click focus an existing client at the URL or open a
+// new one. `pushsubscriptionchange` re-subscribes with the cached VAPID key
+// so resubscription survives browser-initiated key rotation.
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { title: event.data ? event.data.text() : "Multica" };
+  }
+  const title = payload.title || "Multica";
+  const options = {
+    body: payload.body || "",
+    icon: payload.icon || "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    tag: payload.tag,
+    data: { url: payload.url || "/" },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetURL = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    (async () => {
+      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of all) {
+        try {
+          const clientURL = new URL(client.url);
+          const targetAbs = new URL(targetURL, self.location.origin);
+          if (clientURL.origin === targetAbs.origin) {
+            await client.focus();
+            if ("navigate" in client) await client.navigate(targetAbs.href);
+            return;
+          }
+        } catch {}
+      }
+      if (self.clients.openWindow) await self.clients.openWindow(targetURL);
+    })()
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const res = await fetch("/api/push/vapid-public-key");
+        if (!res.ok) return;
+        const { publicKey } = await res.json();
+        if (!publicKey) return;
+        const sub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+        // Best-effort POST. If the user is signed out the auth check rejects
+        // it; the in-page subscription manager retries on next app load.
+        await fetch("/api/push/subscriptions", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sub),
+        });
+      } catch {}
+    })()
+  );
+});
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; ++i) out[i] = raw.charCodeAt(i);
+  return out;
+}

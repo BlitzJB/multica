@@ -1058,4 +1058,51 @@ export class ApiClient {
   async deleteAutopilotTrigger(autopilotId: string, triggerId: string): Promise<void> {
     await this.fetch(`/api/autopilots/${autopilotId}/triggers/${triggerId}`, { method: "DELETE" });
   }
+
+  // Web Push
+  async getVAPIDPublicKey(): Promise<{ publicKey: string }> {
+    return this.fetch("/api/push/vapid-public-key");
+  }
+
+  async createPushSubscription(sub: PushSubscriptionPayload): Promise<void> {
+    await this.fetch("/api/push/subscriptions", {
+      method: "POST",
+      body: JSON.stringify(sub),
+    });
+  }
+
+  async deletePushSubscription(endpoint: string): Promise<void> {
+    await this.fetch("/api/push/subscriptions", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+    });
+  }
+
+  async listNotificationPreferences(): Promise<NotificationPreference[]> {
+    return this.fetch("/api/me/notification-preferences");
+  }
+
+  async patchNotificationPreference(payload: PatchNotificationPreferencePayload): Promise<NotificationPreference> {
+    return this.fetch("/api/me/notification-preferences", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+}
+
+export interface PushSubscriptionPayload {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
+export interface NotificationPreference {
+  event_type: string;
+  in_app: boolean;
+  push: boolean;
+}
+
+export interface PatchNotificationPreferencePayload {
+  event_type: string;
+  in_app?: boolean;
+  push?: boolean;
 }

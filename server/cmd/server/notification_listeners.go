@@ -4,13 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/webpush"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+// notificationsWebPush is the package-scoped push service used by the
+// fire-and-forget fan-out helpers below. Set once at startup by
+// registerNotificationListeners. nil-safe: webpush.Service.Send returns nil
+// when the service is unconfigured, so the fan-out can be unconditionally
+// invoked regardless of deployment state.
+var notificationsWebPush *webpush.Service
 
 // mention represents a parsed @mention from markdown content (local alias).
 type mention struct {
@@ -209,6 +218,14 @@ func notifyIssueSubscribers(
 			ActorID:     e.ActorID,
 			Payload:     map[string]any{"item": resp},
 		})
+
+		recipientID := subID
+		go pushFanoutMember(queries, recipientID, notifType, webpush.Payload{
+			Title: truncate(title, 80),
+			Body:  truncate(body, 140),
+			URL:   "/inbox",
+			Tag:   "issue-" + targetIssueID,
+		})
 	}
 
 	return notified
@@ -265,6 +282,32 @@ func notifyDirect(
 		ActorID:     e.ActorID,
 		Payload:     map[string]any{"item": resp},
 	})
+
+	if recipientType == "member" {
+		rid := recipientID
+		go pushFanoutMember(queries, rid, notifType, webpush.Payload{
+			Title: pushTitleForDirect(notifType, title),
+			Body:  truncate(body, 140),
+			URL:   "/inbox",
+			Tag:   "issue-" + issueID,
+		})
+	}
+}
+
+// pushTitleForDirect prefixes the issue title with a short event-type label so
+// the lock-screen line tells the user *why* they're being pinged. Empty body
+// is fine — Safari/Chrome render the title alone cleanly.
+func pushTitleForDirect(notifType, issueTitle string) string {
+	prefix := ""
+	switch notifType {
+	case "issue_assigned":
+		prefix = "Assigned: "
+	case "unassigned":
+		prefix = "Unassigned: "
+	case "reaction_added":
+		prefix = "New reaction on "
+	}
+	return truncate(prefix+issueTitle, 80)
 }
 
 // notifyMentionedMembers creates inbox items for each @mentioned member,
@@ -337,6 +380,16 @@ func notifyMentionedMembers(
 			ActorID:     e.ActorID,
 			Payload:     map[string]any{"item": resp},
 		})
+
+		// Fire-and-forget web push. Recipients are members only (agents have
+		// no devices). The fanout already no-ops when push is unconfigured.
+		recipientID := id
+		go pushFanoutMember(queries, recipientID, "mentioned", webpush.Payload{
+			Title: "Mentioned in " + truncate(issueTitle, 80),
+			Body:  truncate(title, 140),
+			URL:   "/inbox",
+			Tag:   "issue-" + issueID,
+		})
 	}
 }
 
@@ -347,7 +400,8 @@ func notifyMentionedMembers(
 // NOTE: uses context.Background() because the event bus dispatches synchronously
 // within the HTTP request goroutine. Adding per-handler timeouts is a bus-level
 // concern — see events.Bus for future improvements.
-func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
+func registerNotificationListeners(bus *events.Bus, queries *db.Queries, push *webpush.Service) {
+	notificationsWebPush = push
 	ctx := context.Background()
 
 	// issue:created — Direct notification to assignee if assignee != actor
@@ -705,4 +759,66 @@ func inboxItemToResponse(item db.InboxItem) map[string]any {
 		"actor_id":       util.UUIDToPtr(item.ActorID),
 		"details":        json.RawMessage(item.Details),
 	}
+}
+
+// pushDefaultsByEventType matches handler.defaultPushPreference. It's the
+// single source of truth for "should this event be pushed when the user has
+// no explicit row in notification_preference?". Keep in sync with the
+// frontend.
+func pushDefaultsByEventType(eventType string) bool {
+	switch eventType {
+	case "mentioned", "issue_assigned", "task_failed":
+		return true
+	default:
+		return false
+	}
+}
+
+// pushFanoutMember sends a push notification to every active subscription of
+// the given user, respecting their notification_preference for this event
+// type. Designed to be called fire-and-forget from a goroutine — every error
+// is logged at warn level and never propagated.
+//
+// The recipient is identified by user-ID (members only). Agent recipients
+// have no devices and are skipped at the call site.
+func pushFanoutMember(queries *db.Queries, userID string, eventType string, payload webpush.Payload) {
+	if notificationsWebPush == nil || !notificationsWebPush.Enabled() {
+		return
+	}
+	ctx := context.Background()
+	uid := util.ParseUUID(userID)
+
+	// Honour saved preference. Missing row → fall back to per-event default.
+	pref, err := queries.GetNotificationPreference(ctx, db.GetNotificationPreferenceParams{
+		UserID:    uid,
+		EventType: eventType,
+	})
+	pushEnabled := pushDefaultsByEventType(eventType)
+	if err == nil {
+		pushEnabled = pref.Push
+	}
+	if !pushEnabled {
+		return
+	}
+
+	subs, err := queries.ListPushSubscriptionsByUser(ctx, uid)
+	if err != nil {
+		slog.Warn("list push subscriptions failed", "user_id", userID, "error", err)
+		return
+	}
+	for _, sub := range subs {
+		if err := notificationsWebPush.Send(ctx, sub, payload); err != nil {
+			slog.Warn("web push send failed", "user_id", userID, "event_type", eventType, "error", err)
+		}
+	}
+}
+
+// truncate clamps body text so the encrypted payload stays under Safari's
+// 2 KiB cap. 140 chars is plenty for a lock-screen preview.
+func truncate(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= max {
+		return s
+	}
+	return s[:max-1] + "…"
 }

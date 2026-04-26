@@ -14,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/webpush"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/redis/go-redis/v9"
 )
@@ -27,6 +28,9 @@ func main() {
 	}
 	if os.Getenv("RESEND_API_KEY") == "" {
 		slog.Warn("RESEND_API_KEY is not set — email verification codes will be printed to the log instead of emailed.")
+	}
+	if os.Getenv("VAPID_PUBLIC_KEY") == "" || os.Getenv("VAPID_PRIVATE_KEY") == "" || os.Getenv("VAPID_SUBJECT") == "" {
+		slog.Warn("VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT not all set — web-push notifications disabled. Run `go run ./cmd/vapid-keygen` to generate a keypair.")
 	}
 
 	port := os.Getenv("PORT")
@@ -94,7 +98,8 @@ func main() {
 	// so subscribers must be written first within the same synchronous event dispatch.
 	registerSubscriberListeners(bus, queries)
 	registerActivityListeners(bus, queries)
-	registerNotificationListeners(bus, queries)
+	pushService := webpush.New(webpush.ConfigFromEnv(), queries)
+	registerNotificationListeners(bus, queries, pushService)
 
 	r := NewRouter(pool, hub, bus, analyticsClient, rdb)
 

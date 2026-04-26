@@ -156,6 +156,7 @@ func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analytics
 
 	// Public API
 	r.Get("/api/config", h.GetConfig)
+	r.Get("/api/push/vapid-public-key", h.GetVAPIDPublicKey)
 
 	// Daemon API routes (require daemon token or valid user token)
 	r.Route("/api/daemon", func(r chi.Router) {
@@ -204,6 +205,14 @@ func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analytics
 		r.Post("/api/cli-token", h.IssueCliToken)
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
+
+		// Web-push subscriptions + per-event preferences (per-user, no
+		// workspace scope — a device subscribes once and receives pushes for
+		// every workspace its user belongs to).
+		r.Post("/api/push/subscriptions", h.CreatePushSubscription)
+		r.Delete("/api/push/subscriptions", h.DeletePushSubscription)
+		r.Get("/api/me/notification-preferences", h.ListNotificationPreferences)
+		r.Patch("/api/me/notification-preferences", h.PatchNotificationPreference)
 
 		r.Route("/api/workspaces", func(r chi.Router) {
 			r.Get("/", h.ListWorkspaces)
