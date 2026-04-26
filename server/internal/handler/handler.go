@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/webpush"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -64,6 +65,7 @@ type Handler struct {
 	Storage               storage.Storage
 	CFSigner              *auth.CloudFrontSigner
 	Analytics             analytics.Client
+	WebPush               *webpush.Service
 	cfg                   Config
 }
 
@@ -94,6 +96,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		Storage:               store,
 		CFSigner:              cfSigner,
 		Analytics:             analyticsClient,
+		WebPush:               webpush.New(webpush.ConfigFromEnv(), queries),
 		cfg:                   cfg,
 	}
 }
