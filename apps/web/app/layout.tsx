@@ -7,6 +7,7 @@ import { WebProviders } from "@/components/web-providers";
 import { LocaleSync } from "@/components/locale-sync";
 import { ServiceWorkerRegister } from "@/components/sw-register";
 import { InstallPwaButton } from "@/components/install-pwa-button";
+import { PushSubscriptionManager } from "@/components/push-subscription-manager";
 import "./globals.css";
 
 // Font stack: Inter for Latin UI text + system Chinese fonts for zh content.
@@ -124,6 +125,7 @@ export default function RootLayout({
         <LocaleSync />
         <ServiceWorkerRegister />
         <InstallPwaButton />
+        <PushSubscriptionManager />
         <ThemeProvider>
           <WebProviders>
             {children}

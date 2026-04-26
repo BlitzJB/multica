@@ -5,6 +5,9 @@ export type {
   ImportStarterContentResponse,
   ImportStarterIssuePayload,
   ImportStarterWelcomeIssueTemplate,
+  PushSubscriptionPayload,
+  NotificationPreference,
+  PatchNotificationPreferencePayload,
 } from "./client";
 export { WSClient } from "./ws-client";
 
